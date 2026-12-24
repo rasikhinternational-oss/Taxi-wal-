@@ -1238,34 +1238,17 @@ document.addEventListener("DOMContentLoaded", () => {
   <section id="reservation">
     <div class="estimate-box">
       <h3>💶 Estimation gratuite</h3>
-      <p style="font-size:.88rem;color:var(--slate);">Basée sur la grille tarifaire officielle (région wallonne / commune) affichée dans nos véhicules.</p>
+      <p style="font-size:.88rem;color:var(--slate);">Basée sur la grille tarifaire officielle (région wallonne / commune) affichée dans nos véhicules. <b>ESTIMATION — prix indicatif, confirmé par Taxi Wal.</b></p>
       <form id="estimate-form" style="margin-top:14px;">
-        <div class="form-row">
-          <div>
-            <label for="est-km">Distance approximative (km)</label>
-            <input id="est-km" type="number" min="1" placeholder="ex: 45" required>
-          </div>
-          <div>
-            <label for="est-trajet">Type de trajet</label>
-            <select id="est-trajet">
-              <option value="aller_retour">Aller-retour (1,70 €/km)</option>
-              <option value="aller_simple">Aller simple (2,50 €/km)</option>
-            </select>
-          </div>
-        </div>
-        <div class="form-row">
-          <div>
-            <label for="est-moment">Prise en charge</label>
-            <select id="est-moment">
-              <option value="jour">Jour (3,10 €)</option>
-              <option value="nuit">Nuit (6,20 €)</option>
-            </select>
-          </div>
-          <div>
-            <label for="est-attente">Temps d'attente (heures, optionnel)</label>
-            <input id="est-attente" type="number" min="0" step="0.5" placeholder="ex: 0">
-          </div>
-        </div>
+      <!-- 36 quater : estimation par adresses (km par la route, depuis la gare la plus proche) -->
+      <div class="form-row">
+        <div><label for="est-depart">Adresse de départ</label><input id="est-depart" type="text" placeholder="ex : Rue de Mons 10, 7390 Quaregnon" autocomplete="off"></div>
+        <div><label for="est-arrivee">Adresse d'arrivée</label><input id="est-arrivee" type="text" placeholder="ex : Grand-Place, 7130 Binche" autocomplete="off"></div>
+      </div>
+      <div class="form-row">
+        <div><label for="est-quand">Date et heure de prise en charge</label><input id="est-quand" type="datetime-local"></div>
+        <div><label for="est-attente">Temps d'attente (heures, optionnel)</label><input id="est-attente" type="number" min="0" step="0.5" placeholder="ex: 0"></div>
+      </div>
         <div class="form-actions">
           <button type="submit" class="btn btn-brass">Estimer le prix</button>
         </div>
@@ -1531,24 +1514,65 @@ document.addEventListener("DOMContentLoaded", () => {
 </footer>
 
 <script>
-  document.getElementById("estimate-form").addEventListener("submit", function(e){
-    e.preventDefault();
-    const km = parseFloat(document.getElementById("est-km").value) || 0;
-    const trajet = document.getElementById("est-trajet").value; // aller_retour | aller_simple
-    const moment = document.getElementById("est-moment").value; // jour | nuit
-    const attenteH = parseFloat(document.getElementById("est-attente").value) || 0;
 
-    const E = CONFIG.estimation;
-    const prise = moment === "nuit" ? E.prise_en_charge_nuit : E.prise_en_charge_jour;
-    const prixKm = trajet === "aller_simple" ? E.prix_km_aller_simple : E.prix_km_aller_retour;
-
-    let total = prise + (km * prixKm) + (attenteH * E.tarif_heure_attente);
-    // Course minimum 2km compris (8,20€) : le total ne peut pas être inférieur à ce minimum
-    if(total < E.course_minimum) total = E.course_minimum;
-
-    document.getElementById("estimate-price").textContent = "≈ " + total.toFixed(2).replace(".", ",") + " €";
-    document.getElementById("estimate-result").style.display = "block";
-  });
+// 36 quater — estimation : base = gare la plus proche du départ (Mons / Saint-Ghislain), km par la route (OSRM, repli vol d'oiseau × 1,3),
+// 36 quinquies : 2,50 €/km (aller simple) ou 1,70 €/km si l'arrivée est à ≤ SEUIL_RETOUR_BASE_KM de la gare DE DÉPART du taxi (36 sexies) ; jamais de km retour,
+// prise en charge 3,10 € jour / 6,20 € nuit (22h–6h), minimum 8 € / 11,10 €, arrondi à l'euro supérieur.
+// 36 sexies — calcul PUR (km donnés) + petits tests. Lancer à la main : twTestsPrix() dans la console (ou avec node).
+function twPrixPur(o) {
+  // o = { kmApproche, kmTrajet, arriveeProcheBaseDepart, nuit, allerRetour }
+  var prise = o.nuit ? 6.20 : 3.10, min = o.nuit ? 11.10 : 8.00;
+  var km = o.allerRetour ? o.kmApproche + 2 * o.kmTrajet : o.kmApproche + o.kmTrajet;
+  var prixKm = (o.allerRetour || o.arriveeProcheBaseDepart) ? 1.70 : 2.50;
+  return Math.ceil(Math.max(min, prise + km * prixKm));
+}
+function twTestsPrix() {
+  var T = [
+    ["(a) gare Mons → Quaregnon 10 km, jour", { kmApproche: 0, kmTrajet: 10 }, 29],
+    ["(b) Mons → Carnières 22 km → gare de Mons 22 km (arrivée à la gare de départ)", { kmApproche: 22, kmTrajet: 22, arriveeProcheBaseDepart: true }, 78],
+    ["(c) SG → Hornu 3 km + Hornu → Mons 12 km (Mons n'est pas la base de départ)", { kmApproche: 3, kmTrajet: 12 }, 41],
+    ["(d) Mons → Carnières 22 km + Carnières → Colfontaine 30 km", { kmApproche: 22, kmTrajet: 30 }, 133]
+  ];
+  return T.map(function (t) { var p = twPrixPur(t[1]); return (p === t[2] ? "OK  " : "ÉCART ") + t[0] + " : " + p + " € (attendu " + t[2] + " €)"; });
+}
+async function twEstimerTrajet(departTxt, arriveeTxt, quand, attenteH) {
+  var SEUIL_RETOUR_BASE_KM = 1, PRIX_KM_RETOUR = 1.70, PRIX_KM_SIMPLE = 2.50, PRISE_J = 3.10, PRISE_N = 6.20, MIN_J = 8.00, MIN_N = 11.10, ATTENTE_H = 24;
+  var BASES = [{ nom: "gare de Mons", lat: 50.4536, lon: 3.9425 }, { nom: "gare de Saint-Ghislain", lat: 50.4488, lon: 3.8197 }];
+  function vol(p, q) { var R = 6371, rad = function (v) { return v * Math.PI / 180; }; var h = Math.pow(Math.sin(rad(q.lat - p.lat) / 2), 2) + Math.cos(rad(p.lat)) * Math.cos(rad(q.lat)) * Math.pow(Math.sin(rad(q.lon - p.lon) / 2), 2); return 2 * R * Math.asin(Math.sqrt(h)); }
+  async function geocoder(adresse) {
+    var r = await fetch("https://photon.komoot.io/api/?lang=fr&limit=8&lat=50.43&lon=3.83&q=" + encodeURIComponent(adresse));
+    var d = await r.json(), f = (d.features || []);
+    var cp = (String(adresse).match(/\b(\d{4})\b/) || [])[1];
+    var x = (cp && f.find(function (k) { return k.properties && String(k.properties.postcode || "") === cp; })) || f[0];
+    return x ? { lat: x.geometry.coordinates[1], lon: x.geometry.coordinates[0] } : null;
+  }
+  async function kmRoute(a, b) {
+    try { var r = await fetch("https://router.project-osrm.org/route/v1/driving/" + a.lon + "," + a.lat + ";" + b.lon + "," + b.lat + "?overview=false"); var d = await r.json(); if (d.routes && d.routes[0]) return d.routes[0].distance / 1000; } catch (e) {}
+    return vol(a, b) * 1.3;
+  }
+  var a = await geocoder(departTxt), b = await geocoder(arriveeTxt);
+  if (!a || !b) return null;
+  var app = null; for (var i = 0; i < BASES.length; i++) { var k = await kmRoute(BASES[i], a); if (!app || k < app.km) app = { km: k, nom: BASES[i].nom, base: BASES[i] }; }
+  var kmApp = app && app.km >= 0.5 ? app.km : 0, kmTrajet = await kmRoute(a, b);
+  var proche = null; for (var j = 0; j < BASES.length; j++) { var dj = vol(BASES[j], b); if (!proche || dj < proche.d) proche = { base: BASES[j], d: dj }; }
+  var retour = !!(app && app.base && vol(app.base, b) <= SEUIL_RETOUR_BASE_KM), PRIX_KM = retour ? PRIX_KM_RETOUR : PRIX_KM_SIMPLE, kmRet = 0;   // 36 quinquies : jamais de km retour
+  var d0 = quand ? new Date(quand) : new Date(), hh = d0.getHours(), nuit = hh >= 22 || hh < 6;
+  var kmTot = kmApp + kmTrajet + kmRet;
+  var total = Math.ceil(Math.max(nuit ? MIN_N : MIN_J, (nuit ? PRISE_N : PRISE_J) + kmTot * PRIX_KM + (attenteH || 0) * ATTENTE_H));
+  var f1 = function (x) { return x.toFixed(1).replace(".", ","); };
+  var tr = []; if (kmApp) tr.push(f1(kmApp) + " km " + app.nom + " → départ"); tr.push(f1(kmTrajet) + " km départ → arrivée"); if (kmRet) tr.push(f1(kmRet) + " km arrivée → " + proche.base.nom + " (retour du taxi)");
+  return { total: total, detail: tr.join(" + ") + " = " + f1(kmTot) + " km × " + (retour ? "1,70" : "2,50") + " €/km" + (retour ? " (arrivée à côté de la " + app.nom + ")" : "") + (nuit ? " · tarif de nuit" : "") };
+}
+  async function twLancerEstimation() {
+    var out = document.getElementById("estimate-price"), box = document.getElementById("estimate-result");
+    if (box) box.style.display = "block"; out.textContent = "calcul…";
+    try {
+      var r = await twEstimerTrajet(document.getElementById("est-depart").value, document.getElementById("est-arrivee").value, document.getElementById("est-quand").value, parseFloat(document.getElementById("est-attente").value) || 0);
+      if (!r) { out.textContent = "adresse introuvable — vérifiez les adresses"; return; }
+      out.textContent = "≈ " + r.total + " € — ESTIMATION, prix indicatif, confirmé par Taxi Wal (" + r.detail + ")";
+    } catch (err) { console.warn(err); out.textContent = "estimation indisponible — appelez-nous"; }
+  }
+  document.getElementById("estimate-form").addEventListener("submit", function(e){ e.preventDefault(); twLancerEstimation(); });
 
   document.getElementById("booking-form").addEventListener("submit", function(e){
     e.preventDefault();
